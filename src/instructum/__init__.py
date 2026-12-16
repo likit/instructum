@@ -12,6 +12,8 @@ from instructum.exceptions import (
 )
 from instructum.instruction import Instruction
 from instructum.execution import ExecutionResult, Executor
+from instructum.evaluation import EvaluationResult, EvaluationStatus, Evaluator, EvaluatorRegistry
+from instructum.exceptions import EvaluationError, EvaluatorConfigurationError
 from instructum.loaders import InstructionLoader, LoaderRegistry, MarkdownLoader, PDFLoader, TextLoader
 from instructum.models import ModelAdapter, OllamaAdapter, OllamaError
 
@@ -21,6 +23,12 @@ __all__ = [
     "ExecutionError",
     "ExecutionResult",
     "Executor",
+    "EvaluationError",
+    "EvaluatorConfigurationError",
+    "EvaluationResult",
+    "EvaluationStatus",
+    "Evaluator",
+    "EvaluatorRegistry",
     "InstructionLoadError",
     "InstructionLoader",
     "InvalidMetadataError",

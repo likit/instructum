@@ -39,3 +39,11 @@ class ExpectationError(BehaviorSpecificationError):
 
 class FixtureError(BehaviorSpecificationError):
     """Raised when fixture data is invalid or cannot be read."""
+
+
+class EvaluationError(InstructionError):
+    """Raised when an evaluation cannot be completed as configured."""
+
+
+class EvaluatorConfigurationError(EvaluationError):
+    """Raised when an evaluator's parameters are invalid."""

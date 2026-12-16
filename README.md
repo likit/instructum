@@ -247,9 +247,102 @@ fixture file references remain paths and their contents are not read or
 serialized automatically. Resolve a fixture explicitly with
 `fixture.resolve_content(base_dir=...)`.
 
-The `evaluator` field is an open identifier for future evaluation strategies;
-no evaluator is implemented yet. Scenario execution, Gherkin parsing,
-compliance checking, and LLM or human evaluation are planned capabilities and
-are not part of the current implementation. The runnable
+The `evaluator` field is an open identifier for evaluation strategies.
+Scenario execution, Gherkin parsing, broader compliance checking, and LLM or
+human evaluation are planned capabilities and are not part of the current implementation. The runnable
 `examples/behavior_specification.py` demonstrates five document-review cases
 without calling an LLM.
+
+## Evaluate observed behavior
+
+Evaluation is separate from execution: an `Expectation` describes what should
+happen, an `ExecutionResult` records what happened, and an evaluator compares
+those existing values to create an `EvaluationResult`. You can evaluate a
+previously serialized execution without contacting Ollama or another model.
+
+```python
+from instructum.evaluation import EvaluatorRegistry
+from instructum.execution import ExecutionResult
+from instructum.testing import Expectation
+
+execution = ExecutionResult.from_json(saved_execution_json)
+expectation = Expectation(
+    id="EXP-001",
+    description="The document should be rejected",
+    evaluator="json_field_equals",
+    parameters={"field": "decision", "value": "rejected"},
+)
+registry = EvaluatorRegistry.default()
+evaluation = registry.evaluate(expectation, execution)
+print(evaluation.status, evaluation.reason, evaluation.expected, evaluation.actual)
+```
+
+The four statuses are `pass` (the expectation was met), `fail` (observed
+behavior did not meet it), `error` (evaluation could not be completed), and
+`skipped` (no evaluator was specified). An optional expectation that fails is
+still `fail`; required status is retained for future aggregation. Unknown
+evaluator names and invalid parameters produce `error`, while missing
+evaluator names produce `skipped`. No aggregate score or scenario status is
+computed.
+
+`EvaluatorRegistry.default()` registers these deterministic evaluators:
+
+| Evaluator | Parameters | Behavior |
+| --- | --- | --- |
+| `exact_match` | `value` (string), `case_sensitive` (default `true`), `strip` (default `false`) | Compare the full output; case-insensitive mode uses Unicode `casefold()`. |
+| `contains` | `text` (non-empty string), `case_sensitive` (default `false`) | Find a literal substring. |
+| `not_contains` | `text` (non-empty string), `case_sensitive` (default `false`) | Ensure a literal substring is absent. |
+| `regex` | `pattern`, `mode` (`search`, default; `match`; or `fullmatch`), `ignore_case` (default `false`) | Match output with Python regular expressions. Patterns should come from trusted specifications. |
+| `max_words` | `value` (non-negative integer) | Count whitespace-separated tokens. This is approximate for Thai and other languages without consistent spaces between words. |
+| `json_field_equals` | `field` (dot notation supported), `value` | Parse the complete output as strict JSON and compare the typed field value. |
+
+Each evaluator receives the complete `ExecutionResult`, including input and
+output. Built-in evaluators do not mutate it or the expectation. Evaluate a
+list independently and in order with `registry.evaluate_all(expectations,
+execution_result)`; failures, errors, and skipped expectations do not stop
+later evaluations.
+
+Custom evaluators implement `name`, `version`, and `evaluate()`, then register
+as instances. Use `result_for()` to build consistent results:
+
+```python
+from time import perf_counter
+from instructum.evaluation import EvaluationStatus, EvaluatorRegistry
+from instructum.evaluation.base import result_for
+
+class MinimumCharacterEvaluator:
+    name = "min_characters"
+    version = "1.0.0"
+
+    def evaluate(self, expectation, execution_result):
+        started = perf_counter()
+        minimum = expectation.parameters["value"]
+        actual = len(execution_result.output)
+        passed = actual >= minimum
+        return result_for(
+            expectation, execution_result,
+            status=EvaluationStatus.PASS if passed else EvaluationStatus.FAIL,
+            reason=f"Output has {actual} characters; minimum is {minimum}",
+            expected=minimum, actual=actual,
+            evaluator=self.name, evaluator_version=self.version,
+            started_clock=started,
+        )
+
+registry = EvaluatorRegistry.default()
+registry.register(MinimumCharacterEvaluator())
+```
+
+Duplicate registration raises an error unless `replace=True` is supplied.
+Registry instances have independent contents. `EvaluationResult` records the
+execution and expectation IDs, evaluator version, status, concise reason,
+evidence values, UTC timestamp, duration, and a snapshot of evaluator
+parameters. It is immutable and supports `to_dict()`, `to_json()`,
+`from_dict()`, and `from_json()`; results are never persisted automatically.
+Input and output evidence are hidden in its default representation.
+
+Deterministic evaluation only checks the configured criterion. It cannot
+establish broader correctness, professionalism, or instruction compliance
+unless a deterministic criterion explicitly captures that property. LLM
+judging, human review, scenario runners, and aggregate scores are not
+implemented. Runnable offline examples are in `examples/evaluate_execution.py`,
+`examples/evaluate_multiple_expectations.py`, and `examples/custom_evaluator.py`.
