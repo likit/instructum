@@ -248,8 +248,8 @@ serialized automatically. Resolve a fixture explicitly with
 `fixture.resolve_content(base_dir=...)`.
 
 The `evaluator` field is an open identifier for evaluation strategies.
-Scenario execution, Gherkin parsing, broader compliance checking, and LLM or
-human evaluation are planned capabilities and are not part of the current implementation. The runnable
+Gherkin parsing, broader compliance checking, and LLM or human evaluation are
+planned capabilities and are not part of the current implementation. The runnable
 `examples/behavior_specification.py` demonstrates five document-review cases
 without calling an LLM.
 
@@ -346,3 +346,80 @@ unless a deterministic criterion explicitly captures that property. LLM
 judging, human review, scenario runners, and aggregate scores are not
 implemented. Runnable offline examples are in `examples/evaluate_execution.py`,
 `examples/evaluate_multiple_expectations.py`, and `examples/custom_evaluator.py`.
+
+## Run behavioral experiments
+
+`ScenarioRunner` combines the existing `Instruction`, `BehaviorSpecification`,
+`Fixture`, `Executor`, and `EvaluatorRegistry` APIs. One run is one scenario ×
+one fixture (or an implicit empty input when no fixture is defined) × one
+repetition. It resolves fixture text once before repetitions, executes once per
+run, and evaluates every expectation against that same response. Scenario,
+fixture, and repetition order is preserved; repetitions are fresh sequential
+executions. Expected behavior, scenario text, evaluator parameters, and fixture
+IDs are never added to the model messages.
+
+```python
+from instructum import Executor, Instruction, OllamaAdapter
+from instructum.testing import ScenarioRunner
+from examples.document_review.specification import HERE, specification
+
+instruction = Instruction.from_file(HERE / "instruction.md")
+report = ScenarioRunner(Executor(OllamaAdapter("llama3.2"))).run(
+    instruction, specification, base_dir=HERE, repetitions=2,
+    experiment_name="Document review experiment",
+)
+print(report.summary())
+for run in report.failed_runs():
+    print(run.scenario_name, run.repetition)
+```
+
+A required `FAIL` makes a scenario run fail. If no required expectation fails,
+any required `ERROR` or `SKIPPED` makes the result inconclusive. If there are no
+required expectations, the result is inconclusive. Otherwise it passes.
+Optional expectations are always recorded but do not affect scenario status.
+Fixture or execution/orchestration errors produce scenario `ERROR` results and
+do not stop later runs.
+
+The report distinguishes compliance from coverage. Scenario compliance is
+`PASS / (PASS + FAIL)`; scenario coverage is `(PASS + FAIL) / planned runs`.
+Expectation compliance uses assessed passes and failures; evaluation coverage
+uses assessed passes and failures divided by all planned expectation
+assessments, including those attached to failed executions and unresolved
+fixtures. It also exposes required expectation compliance, successful
+execution rate, and strict scenario success rate. Undefined ratios are `None`
+and display as `N/A`. Results can be grouped using `by_scenario()`,
+`by_fixture()`, `by_expectation()`, `by_evaluator()`, and `by_repetition()`.
+
+Reports serialize with `to_json()` and can be reconstructed with
+`BehaviorTestReport.from_json()`. The specification hash covers the complete
+canonical `BehaviorSpecification.to_dict()` payload (sorted object keys,
+compact JSON separators, preserved list order); each resolved fixture has a
+separate SHA-256 hash. These hashes support traceability but do not guarantee
+reproduction of model responses. Full JSON reports contain model inputs and
+outputs and may contain sensitive data. Explicit `export_runs_csv(path)` and
+`export_evaluations_csv(path)` calls write UTF-8 CSV without raw inputs,
+outputs, or detailed evidence by default; text cells are escaped against
+spreadsheet formula injection. No files are written automatically.
+
+Try the offline demonstration, which uses deterministic fake responses and
+checks its report statistics:
+
+```bash
+PYTHONPATH=src python examples/behavioral_testing.py
+```
+
+Run the Ollama experiment with configurable model and repetition count:
+
+```bash
+PYTHONPATH=src python examples/behavioral_testing_ollama.py --model llama3.2 --repetitions 2
+```
+
+Optional explicit exports are available through `--export-json`,
+`--export-runs-csv`, and `--export-evaluations-csv` arguments. Repeated model
+executions are not guaranteed to be statistically independent; identical
+inputs can yield identical outputs depending on model settings. Deterministic
+evaluators check only the configured criteria, so passing tests do not
+establish universal instruction compliance. Given and When steps remain
+descriptive. Aggregate expectation metrics can give more weight to scenarios
+with more fixtures or expectations. Experiment metadata supports traceability,
+not exact reproduction of model behavior.

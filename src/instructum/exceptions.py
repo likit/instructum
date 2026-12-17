@@ -47,3 +47,7 @@ class EvaluationError(InstructionError):
 
 class EvaluatorConfigurationError(EvaluationError):
     """Raised when an evaluator's parameters are invalid."""
+
+
+class ScenarioRunError(InstructionError):
+    """Raised when a behavioral experiment cannot be configured or run."""
